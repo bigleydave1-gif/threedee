@@ -1,0 +1,711 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Photo Relief → Rigged Character</title>
+<style>
+  :root{
+    --bg:#0b0d10; --panel:#12151a; --line:#1f242c;
+    --accent:#5eead4; --accent-dim:#2d3b3a;
+    --text:#d7dde3; --text-dim:#7e8b96; --danger:#e5747a; --warn:#e5c76a;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font-family:'JetBrains Mono',ui-monospace,'SF Mono',Consolas,monospace;overflow:hidden;}
+  #app{display:flex;height:100%;width:100%;}
+  #viewport{flex:1;position:relative;}
+  #viewport canvas{display:block;}
+  .hud-corner{position:absolute;width:22px;height:22px;border-color:var(--accent);opacity:.55;pointer-events:none;}
+  .hud-tl{top:10px;left:10px;border-top:2px solid;border-left:2px solid;}
+  .hud-tr{top:10px;right:10px;border-top:2px solid;border-right:2px solid;}
+  .hud-bl{bottom:10px;left:10px;border-bottom:2px solid;border-left:2px solid;}
+  .hud-br{bottom:10px;right:10px;border-bottom:2px solid;border-right:2px solid;}
+  #panel{width:340px;min-width:340px;background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;padding:18px;gap:14px;overflow-y:auto;}
+  .eyebrow{font-size:10px;letter-spacing:.18em;color:var(--accent);text-transform:uppercase;margin:0 0 4px;}
+  h1{font-size:15px;margin:0;font-weight:600;letter-spacing:.02em;}
+  .sub{font-size:11px;color:var(--text-dim);margin-top:2px;line-height:1.5;}
+  .block{border:1px solid var(--line);border-radius:4px;padding:12px;background:#0e1116;}
+  .block h2{font-size:11px;margin:0 0 10px;text-transform:uppercase;letter-spacing:.1em;color:var(--text-dim);}
+  textarea{width:100%;background:#171b21;border:1px solid var(--line);color:var(--text);font-family:inherit;font-size:10.5px;padding:8px;border-radius:3px;resize:vertical;min-height:90px;}
+  #dropzone{border:1px dashed var(--line);border-radius:4px;padding:16px;text-align:center;font-size:11px;color:var(--text-dim);cursor:pointer;transition:border-color .15s,color .15s;}
+  #dropzone:hover{border-color:var(--accent);color:var(--text);}
+  #dropzone.has-file{border-style:solid;border-color:var(--accent-dim);}
+  #fileInput{display:none;}
+  .clip-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px;}
+  button{font-family:inherit;font-size:11px;letter-spacing:.03em;background:#171b21;color:var(--text);border:1px solid var(--line);border-radius:3px;padding:9px 10px;cursor:pointer;transition:border-color .15s,color .15s,background .15s;text-transform:uppercase;}
+  button:hover{border-color:var(--accent);color:var(--accent);}
+  button.active{background:var(--accent-dim);border-color:var(--accent);color:var(--accent);}
+  button:disabled{opacity:.35;cursor:not-allowed;}
+  #reskinBtn,#downloadBtn{width:100%;}
+  #reskinBtn{background:var(--accent);color:#08110f;border:none;font-weight:700;padding:12px;font-size:12px;}
+  #reskinBtn:hover{opacity:.9;color:#08110f;}
+  label.toggle{display:flex;align-items:center;gap:8px;font-size:11px;color:var(--text-dim);cursor:pointer;}
+  .rig-note{font-size:10.5px;color:var(--text-dim);line-height:1.6;}
+  .rig-note b{color:var(--text);}
+  #log{font-size:10px;color:var(--text-dim);line-height:1.6;max-height:140px;overflow-y:auto;white-space:pre-wrap;}
+  #log .ok{color:var(--accent);}
+  #log .err{color:var(--danger);}
+  #log .warn{color:var(--warn);}
+  ::-webkit-scrollbar{width:6px;}
+  ::-webkit-scrollbar-thumb{background:var(--line);border-radius:3px;}
+</style>
+</head>
+<body>
+<div id="app">
+  <div id="viewport">
+    <div class="hud-corner hud-tl"></div>
+    <div class="hud-corner hud-tr"></div>
+    <div class="hud-corner hud-bl"></div>
+    <div class="hud-corner hud-br"></div>
+  </div>
+
+  <div id="panel">
+    <div>
+      <p class="eyebrow">Rig Builder</p>
+      <h1>Photo Relief → Rigged Character</h1>
+      <p class="sub">Drop the .glb from <b>depth_to_glb.py</b> (real depth-reconstructed geometry) to auto-rig it onto a 22-bone skeleton and animate it. Or drop a plain photo for the procedural fallback (face-only, no depth data).</p>
+    </div>
+
+    <div class="block">
+      <h2>01 · Input</h2>
+      <div id="dropzone">Click to choose a .glb (from depth_to_glb.py) or a photo</div>
+      <input type="file" id="fileInput" accept=".glb,image/*">
+    </div>
+
+    <div class="block">
+      <h2>02 · Auto-rig settings</h2>
+      <p class="rig-note">Fractions of the mesh's own height, bottom (0) to top (1). Tune and re-skin if a seam looks wrong — there's no ground-truth pose here, this is a height/side heuristic.</p>
+      <textarea id="bandConfig">{
+  "footTop": 0.06,
+  "kneeTop": 0.22,
+  "hipTop": 0.46,
+  "spineTop": 0.60,
+  "chestTop": 0.74,
+  "neckTop": 0.90,
+  "armXFrac": 0.55
+}</textarea>
+      <button id="reskinBtn" style="margin-top:10px;">Re-skin</button>
+      <div id="log" style="margin-top:10px;"></div>
+    </div>
+
+    <div class="block">
+      <h2>03 · Preview</h2>
+      <div class="clip-grid" id="clipGrid"><span class="rig-note">Clips appear here once rigged.</span></div>
+      <label class="toggle" style="margin-top:10px;"><input type="checkbox" id="showSkeleton"> Show bones overlay</label>
+    </div>
+
+    <div class="block">
+      <h2>04 · Export</h2>
+      <button id="downloadBtn" disabled>Download rigged .glb</button>
+    </div>
+  </div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { GLTFExporter } from 'three/addons/exporters/GLTFExporter.js';
+import * as BufferGeometryUtils from 'three/addons/utils/BufferGeometryUtils.js';
+
+const D2R = Math.PI / 180;
+
+/* ---------------------------------------------------------------------
+   SCENE
+--------------------------------------------------------------------- */
+const viewport = document.getElementById('viewport');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0d10);
+scene.fog = new THREE.Fog(0x0b0d10, 8, 22);
+
+const camera = new THREE.PerspectiveCamera(40, viewport.clientWidth / viewport.clientHeight, 0.05, 100);
+camera.position.set(2.6, 1.6, 3.2);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(viewport.clientWidth, viewport.clientHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+viewport.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 1.0, 0);
+controls.enableDamping = true;
+controls.minDistance = 0.3;
+controls.maxDistance = 8;
+
+scene.add(new THREE.HemisphereLight(0x7fb8ff, 0x11140f, 0.9));
+const keyLight = new THREE.DirectionalLight(0xffffff, 1.15);
+keyLight.position.set(2.5, 4, 2.2);
+scene.add(keyLight);
+const rim = new THREE.DirectionalLight(0x5eead4, 0.35);
+rim.position.set(-3, 2, -2);
+scene.add(rim);
+
+scene.add(new THREE.GridHelper(10, 20, 0x22303a, 0x161a1f));
+
+window.addEventListener('resize', () => {
+  camera.aspect = viewport.clientWidth / viewport.clientHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(viewport.clientWidth, viewport.clientHeight);
+});
+
+/* ---------------------------------------------------------------------
+   LOG
+--------------------------------------------------------------------- */
+const logEl = document.getElementById('log');
+function log(msg, cls = '') {
+  const line = document.createElement('div');
+  if (cls) line.className = cls;
+  line.textContent = msg;
+  logEl.appendChild(line);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+function clearLog() { logEl.innerHTML = ''; }
+
+/* ---------------------------------------------------------------------
+   22-BONE RIG (same hierarchy/rest pose used by the rest of the toolchain)
+--------------------------------------------------------------------- */
+const boneDefs = [
+  { name: 'Hips', parent: null, pos: [0, 1.00, 0] },
+  { name: 'Spine', parent: 'Hips', pos: [0, 0.15, 0] },
+  { name: 'Chest', parent: 'Spine', pos: [0, 0.25, 0] },
+  { name: 'Neck', parent: 'Chest', pos: [0, 0.25, 0] },
+  { name: 'Head', parent: 'Neck', pos: [0, 0.12, 0] },
+  { name: 'EyeL', parent: 'Head', pos: [0.06, 0.05, 0.13] },
+  { name: 'EyeR', parent: 'Head', pos: [-0.06, 0.05, 0.13] },
+  { name: 'Jaw', parent: 'Head', pos: [0, -0.06, 0.08] },
+  { name: 'ShoulderL', parent: 'Chest', pos: [0.18, 0.18, 0] },
+  { name: 'UpperArmL', parent: 'ShoulderL', pos: [0.12, -0.02, 0] },
+  { name: 'LowerArmL', parent: 'UpperArmL', pos: [0, -0.28, 0] },
+  { name: 'HandL', parent: 'LowerArmL', pos: [0, -0.26, 0] },
+  { name: 'ShoulderR', parent: 'Chest', pos: [-0.18, 0.18, 0] },
+  { name: 'UpperArmR', parent: 'ShoulderR', pos: [-0.12, -0.02, 0] },
+  { name: 'LowerArmR', parent: 'UpperArmR', pos: [0, -0.28, 0] },
+  { name: 'HandR', parent: 'LowerArmR', pos: [0, -0.26, 0] },
+  { name: 'UpperLegL', parent: 'Hips', pos: [0.11, 0, 0] },
+  { name: 'LowerLegL', parent: 'UpperLegL', pos: [0, -0.45, 0] },
+  { name: 'FootL', parent: 'LowerLegL', pos: [0, -0.45, 0] },
+  { name: 'UpperLegR', parent: 'Hips', pos: [-0.11, 0, 0] },
+  { name: 'LowerLegR', parent: 'UpperLegR', pos: [0, -0.45, 0] },
+  { name: 'FootR', parent: 'LowerLegR', pos: [0, -0.45, 0] }
+];
+const RIG_TOP_Y = 1.90;   // approx top of head in this rest pose
+const RIG_BOTTOM_Y = 0.05; // approx sole of foot
+
+function buildSkeleton() {
+  const boneMap = {}, bones = [];
+  boneDefs.forEach(def => {
+    const b = new THREE.Bone(); b.name = def.name; b.position.set(...def.pos);
+    boneMap[def.name] = b; bones.push(b);
+  });
+  boneDefs.forEach(def => { if (def.parent) boneMap[def.parent].add(boneMap[def.name]); });
+  boneMap['Hips'].updateMatrixWorld(true);
+  return { boneMap, bones, rootBone: boneMap['Hips'] };
+}
+
+function boneWorldPos(boneMap, name) {
+  const v = new THREE.Vector3();
+  boneMap[name].getWorldPosition(v);
+  return v;
+}
+
+/* ---------------------------------------------------------------------
+   ANIMATION CLIPS (identical set/track targets used across the toolchain)
+--------------------------------------------------------------------- */
+function quatTrack(boneName, times, degList) {
+  const values = []; const q = new THREE.Quaternion(), e = new THREE.Euler();
+  degList.forEach(([x, y, z]) => { e.set(x * D2R, y * D2R, z * D2R, 'XYZ'); q.setFromEuler(e); values.push(q.x, q.y, q.z, q.w); });
+  return new THREE.QuaternionKeyframeTrack(`${boneName}.quaternion`, times, values);
+}
+function vecTrack(targetName, prop, times, vecList) {
+  const values = []; vecList.forEach(v => values.push(v[0], v[1], v[2]));
+  return new THREE.VectorKeyframeTrack(`${targetName}.${prop}`, times, values);
+}
+function constQuat(boneName, times, deg) { return quatTrack(boneName, times, times.map(() => deg)); }
+const H = { y: 1.00 };
+
+function buildClips() {
+  const idle = new THREE.AnimationClip('Idle', 2.4, (() => {
+    const t = [0, 0.6, 1.2, 1.8, 2.4];
+    return [
+      vecTrack('Hips', 'position', t, [[0,H.y,0],[0,H.y+0.01,0],[0,H.y,0],[0,H.y-0.006,0],[0,H.y,0]]),
+      quatTrack('Chest', t, [[1,0,0],[1.5,0,0],[1,0,0],[0.5,0,0],[1,0,0]]),
+      quatTrack('UpperArmL', t, [[2,0,4],[4,0,6],[2,0,4],[1,0,3],[2,0,4]]),
+      constQuat('UpperArmR', t, [-14,0,-6]),
+      constQuat('LowerArmR', t, [-95,0,0]),
+      quatTrack('UpperLegL', t, [[0,0,0],[1,0,0],[0,0,0],[-1,0,0],[0,0,0]]),
+      quatTrack('UpperLegR', t, [[0,0,0],[-1,0,0],[0,0,0],[1,0,0],[0,0,0]])
+    ];
+  })());
+
+  const walk = new THREE.AnimationClip('Walk', 0.9, (() => {
+    const t = [0, 0.225, 0.45, 0.675, 0.9];
+    return [
+      quatTrack('UpperLegL', t, [[-30,0,0],[0,0,0],[30,0,0],[0,0,0],[-30,0,0]]),
+      quatTrack('LowerLegL', t, [[30,0,0],[10,0,0],[0,0,0],[45,0,0],[30,0,0]]),
+      quatTrack('UpperLegR', t, [[30,0,0],[0,0,0],[-30,0,0],[0,0,0],[30,0,0]]),
+      quatTrack('LowerLegR', t, [[0,0,0],[45,0,0],[30,0,0],[10,0,0],[0,0,0]]),
+      quatTrack('UpperArmL', t, [[28,0,4],[0,0,4],[-28,0,4],[0,0,4],[28,0,4]]),
+      quatTrack('LowerArmL', t, [[15,0,0],[8,0,0],[15,0,0],[22,0,0],[15,0,0]]),
+      quatTrack('UpperArmR', t, [[-10,0,-6],[-16,0,-6],[-10,0,-6],[-6,0,-6],[-10,0,-6]]),
+      constQuat('LowerArmR', t, [-95,0,0]),
+      vecTrack('Hips', 'position', t, [[0,H.y,0],[0,H.y+0.02,0],[0,H.y,0],[0,H.y+0.02,0],[0,H.y,0]]),
+      quatTrack('Hips', t, [[0,4,0],[0,0,0],[0,-4,0],[0,0,0],[0,4,0]])
+    ];
+  })());
+
+  const run = new THREE.AnimationClip('Run', 0.5, (() => {
+    const t = [0, 0.125, 0.25, 0.375, 0.5];
+    return [
+      quatTrack('UpperLegL', t, [[-48,0,0],[-5,0,0],[45,0,0],[-5,0,0],[-48,0,0]]),
+      quatTrack('LowerLegL', t, [[55,0,0],[15,0,0],[8,0,0],[70,0,0],[55,0,0]]),
+      quatTrack('UpperLegR', t, [[45,0,0],[-5,0,0],[-48,0,0],[-5,0,0],[45,0,0]]),
+      quatTrack('LowerLegR', t, [[8,0,0],[70,0,0],[55,0,0],[15,0,0],[8,0,0]]),
+      quatTrack('UpperArmL', t, [[45,0,6],[0,0,6],[-45,0,6],[0,0,6],[45,0,6]]),
+      quatTrack('LowerArmL', t, [[55,0,0],[35,0,0],[55,0,0],[70,0,0],[55,0,0]]),
+      quatTrack('UpperArmR', t, [[-14,0,-8],[-22,0,-8],[-14,0,-8],[-6,0,-8],[-14,0,-8]]),
+      constQuat('LowerArmR', t, [-100,0,0]),
+      quatTrack('Chest', t, [[14,0,0],[14,4,0],[14,0,0],[14,-4,0],[14,0,0]]),
+      vecTrack('Hips', 'position', t, [[0,H.y+0.01,0],[0,H.y+0.06,0],[0,H.y+0.01,0],[0,H.y+0.06,0],[0,H.y+0.01,0]]),
+      quatTrack('Hips', t, [[0,6,0],[0,0,0],[0,-6,0],[0,0,0],[0,6,0]])
+    ];
+  })());
+
+  const shoot = new THREE.AnimationClip('Shoot', 1.0, (() => {
+    const t = [0, 0.1, 0.25, 0.4, 0.55, 0.7, 0.85, 1.0];
+    const aim = -85, aimKick = -78;
+    return [
+      constQuat('UpperLegL', t, [2,0,0]), constQuat('UpperLegR', t, [-2,0,0]),
+      quatTrack('Chest', t, [[2,-8,0],[2,-8,0],[2,-8,0],[2,-8,0],[2,-8,0],[2,-8,0],[2,-8,0],[2,-8,0]]),
+      quatTrack('UpperArmR', t, [[aim,0,0],[aimKick,0,0],[aim,0,0],[aim,0,0],[aimKick,0,0],[aim,0,0],[aimKick,0,0],[aim,0,0]]),
+      quatTrack('LowerArmR', t, [[-4,0,0],[-14,0,0],[-4,0,0],[-4,0,0],[-14,0,0],[-4,0,0],[-14,0,0],[-4,0,0]]),
+      constQuat('LowerArmL', t, [-60,0,0])
+    ];
+  })());
+
+  return [idle, walk, run, shoot];
+}
+
+/* ---------------------------------------------------------------------
+   STATE
+--------------------------------------------------------------------- */
+let characterGroup = null, mixer = null, actions = {}, currentAction = null, skeletonHelper = null;
+let loadedGeometry = null; // raw geometry from the uploaded GLB, kept for re-skinning
+let boneMapGlobal = null, bonesGlobal = null;
+
+function clearScene() {
+  if (characterGroup) scene.remove(characterGroup);
+  if (skeletonHelper) scene.remove(skeletonHelper);
+  characterGroup = null; mixer = null; actions = {}; currentAction = null; skeletonHelper = null;
+  document.getElementById('clipGrid').innerHTML = '<span class="rig-note">Clips appear here once rigged.</span>';
+  document.getElementById('downloadBtn').disabled = true;
+}
+
+function buildClipButtons(names) {
+  const grid = document.getElementById('clipGrid');
+  grid.innerHTML = '';
+  names.forEach((name, i) => {
+    const btn = document.createElement('button');
+    btn.className = 'clipBtn' + (i === 0 ? ' active' : '');
+    btn.textContent = name;
+    btn.addEventListener('click', () => {
+      const next = actions[name];
+      if (!next || next === currentAction) return;
+      grid.querySelectorAll('button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      next.reset().fadeIn(0.25).play();
+      if (currentAction) currentAction.fadeOut(0.25);
+      currentAction = next;
+    });
+    grid.appendChild(btn);
+  });
+  if (names.length) { currentAction = actions[names[0]]; currentAction.play(); }
+}
+
+document.getElementById('showSkeleton').addEventListener('change', e => {
+  if (skeletonHelper) skeletonHelper.visible = e.target.checked;
+});
+
+/* =======================================================================
+   CONNECTED COMPONENTS (union-find over shared vertices)
+======================================================================= */
+function findComponents(geometry) {
+  const index = geometry.index ? geometry.index.array : null;
+  const vertCount = geometry.attributes.position.count;
+  const parent = new Int32Array(vertCount);
+  for (let i = 0; i < vertCount; i++) parent[i] = i;
+  function find(a) { while (parent[a] !== a) { parent[a] = parent[parent[a]]; a = parent[a]; } return a; }
+  function union(a, b) { a = find(a); b = find(b); if (a !== b) parent[a] = b; }
+
+  if (index) {
+    for (let i = 0; i < index.length; i += 3) {
+      union(index[i], index[i + 1]);
+      union(index[i + 1], index[i + 2]);
+    }
+  } else {
+    for (let i = 0; i < vertCount; i += 3) { union(i, i + 1); union(i + 1, i + 2); }
+  }
+
+  const labelOf = new Int32Array(vertCount);
+  const sizeByRoot = new Map();
+  for (let i = 0; i < vertCount; i++) {
+    const r = find(i);
+    labelOf[i] = r;
+    sizeByRoot.set(r, (sizeByRoot.get(r) || 0) + 1);
+  }
+  return { labelOf, sizeByRoot };
+}
+
+/* =======================================================================
+   AUTO-SKIN: height bands + left/right split + arm-vs-torso split
+======================================================================= */
+function autoSkin(geometry, boneMap, bones, cfg) {
+  const pos = geometry.attributes.position;
+  const vertCount = pos.count;
+  const { labelOf, sizeByRoot } = findComponents(geometry);
+
+  // Main island = largest connected component (assumed torso/legs/head blob)
+  let mainRoot = -1, mainSize = -1;
+  for (const [root, size] of sizeByRoot) if (size > mainSize) { mainSize = size; mainRoot = root; }
+
+  // Overall bbox of the main island, in the mesh's own local space
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (let i = 0; i < vertCount; i++) {
+    if (labelOf[i] !== mainRoot) continue;
+    const x = pos.getX(i), y = pos.getY(i);
+    if (x < minX) minX = x; if (x > maxX) maxX = x;
+    if (y < minY) minY = y; if (y > maxY) maxY = y;
+  }
+  const h = Math.max(maxY - minY, 1e-6);
+  const centerX = (minX + maxX) / 2;
+  const shoulderHalfWidth = Math.max((maxX - minX) / 2, 1e-6);
+
+  const boneRest = {}; // name -> world position, for nearest-bone fallback on side islands
+  boneDefs.forEach(d => { boneRest[d.name] = boneWorldPos(boneMap, d.name); });
+  const boneIndex = {}; bones.forEach((b, i) => boneIndex[b.name] = i);
+
+  const skinIndex = new Uint16Array(vertCount * 4);
+  const skinWeight = new Float32Array(vertCount * 4);
+
+  function assign(vi, boneName) {
+    skinIndex[vi * 4] = boneIndex[boneName];
+    skinWeight[vi * 4] = 1;
+  }
+
+  // Per-island centroids, for non-main islands (likely separated arms/props)
+  const islandSum = new Map(), islandCount = new Map();
+  for (let i = 0; i < vertCount; i++) {
+    const r = labelOf[i];
+    if (r === mainRoot) continue;
+    const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+    if (!islandSum.has(r)) { islandSum.set(r, [0, 0, 0]); islandCount.set(r, 0); }
+    const s = islandSum.get(r); s[0] += x; s[1] += y; s[2] += z;
+    islandCount.set(r, islandCount.get(r) + 1);
+  }
+  const islandBone = new Map();
+  for (const [root, sum] of islandSum) {
+    const n = islandCount.get(root);
+    const centroid = new THREE.Vector3(sum[0] / n, sum[1] / n, sum[2] / n);
+    let best = 'Chest', bestDist = Infinity;
+    for (const name in boneRest) {
+      const d = centroid.distanceTo(boneRest[name]);
+      if (d < bestDist) { bestDist = d; best = name; }
+    }
+    islandBone.set(root, best);
+  }
+
+  let armCount = 0, legCount = 0, torsoCount = 0;
+
+  for (let i = 0; i < vertCount; i++) {
+    const root = labelOf[i];
+    if (root !== mainRoot) { assign(i, islandBone.get(root) || 'Chest'); continue; }
+
+    const x = pos.getX(i), y = pos.getY(i);
+    const ny = (y - minY) / h;         // 0 = bottom, 1 = top
+    const side = x > centerX ? 'L' : 'R'; // matches boneDefs sign convention
+
+    if (ny < cfg.hipTop) {
+      // legs + feet
+      const flegs = ny / cfg.hipTop;
+      let bone;
+      if (flegs < cfg.footTop / cfg.hipTop) bone = 'Foot' + side;
+      else if (flegs < cfg.kneeTop / cfg.hipTop) bone = 'LowerLeg' + side;
+      else bone = 'UpperLeg' + side;
+      assign(i, bone);
+      legCount++;
+    } else {
+      const armReach = Math.abs(x - centerX) > cfg.armXFrac * shoulderHalfWidth;
+      const inArmBand = ny >= cfg.hipTop && ny < cfg.neckTop;
+      if (armReach && inArmBand) {
+        const farm = (ny - cfg.hipTop) / Math.max(cfg.neckTop - cfg.hipTop, 1e-6);
+        let bone;
+        if (farm > 0.66) bone = 'UpperArm' + side;
+        else if (farm > 0.33) bone = 'LowerArm' + side;
+        else bone = 'Hand' + side;
+        assign(i, bone);
+        armCount++;
+      } else {
+        let bone;
+        if (ny < cfg.spineTop) bone = 'Hips';
+        else if (ny < cfg.chestTop) bone = 'Spine';
+        else if (ny < cfg.neckTop) bone = 'Chest';
+        else if (ny < 0.96) bone = 'Neck';
+        else bone = 'Head';
+        assign(i, bone);
+        torsoCount++;
+      }
+    }
+  }
+
+  geometry.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(skinIndex, 4));
+  geometry.setAttribute('skinWeight', new THREE.Float32BufferAttribute(skinWeight, 4));
+
+  log(`Islands: ${sizeByRoot.size} (main = ${mainSize} verts). Torso ${torsoCount} / arms ${armCount} / legs ${legCount} verts.`);
+  if (sizeByRoot.size > 1) {
+    log(`${sizeByRoot.size - 1} separate island(s) rigidly bound to nearest bone (likely arms/props).`, 'warn');
+  }
+}
+
+/* ---------------------------------------------------------------------
+   NORMALIZE uploaded geometry to the rig's scale/position convention
+--------------------------------------------------------------------- */
+function normalizeToRig(geometry) {
+  geometry.computeBoundingBox();
+  const bb = geometry.boundingBox;
+  const meshHeight = bb.max.y - bb.min.y;
+  const scale = (RIG_TOP_Y - RIG_BOTTOM_Y) / Math.max(meshHeight, 1e-6);
+  const pos = geometry.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    pos.setX(i, pos.getX(i) * scale);
+    pos.setY(i, (pos.getY(i) - bb.min.y) * scale + RIG_BOTTOM_Y);
+    pos.setZ(i, pos.getZ(i) * scale);
+  }
+  pos.needsUpdate = true;
+  geometry.computeVertexNormals();
+}
+
+/* ---------------------------------------------------------------------
+   BUILD RIGGED CHARACTER FROM A LOADED GLB MESH
+======================================================================= */
+function rigLoadedMesh(mesh) {
+  clearScene();
+  const geometry = mesh.geometry.clone();
+  normalizeToRig(geometry);
+  loadedGeometry = geometry;
+
+  const { boneMap, bones, rootBone } = buildSkeleton();
+  boneMapGlobal = boneMap; bonesGlobal = bones;
+
+  let cfg;
+  try { cfg = JSON.parse(document.getElementById('bandConfig').value); }
+  catch { log('Band config is not valid JSON — using defaults.', 'warn'); cfg = { footTop:0.06, kneeTop:0.22, hipTop:0.46, spineTop:0.60, chestTop:0.74, neckTop:0.90, armXFrac:0.55 }; }
+
+  autoSkin(geometry, boneMap, bones, cfg);
+
+  const material = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+  const skinnedMesh = new THREE.SkinnedMesh(geometry, material.length === 1 ? material[0] : material);
+  skinnedMesh.add(rootBone);
+  skinnedMesh.bind(new THREE.Skeleton(bones));
+  skinnedMesh.name = 'CharacterMesh';
+
+  characterGroup = new THREE.Group();
+  characterGroup.name = 'Character';
+  characterGroup.add(skinnedMesh);
+  scene.add(characterGroup);
+
+  skeletonHelper = new THREE.SkeletonHelper(skinnedMesh);
+  skeletonHelper.visible = document.getElementById('showSkeleton').checked;
+  scene.add(skeletonHelper);
+
+  const clips = buildClips();
+  mixer = new THREE.AnimationMixer(characterGroup);
+  actions = {};
+  clips.forEach(c => { actions[c.name] = mixer.clipAction(c); });
+  buildClipButtons(clips.map(c => c.name));
+
+  document.getElementById('downloadBtn').disabled = false;
+  log('Rigged and animated.', 'ok');
+}
+
+/* ---------------------------------------------------------------------
+   FACE-ONLY FALLBACK: plain photo, no depth data available
+======================================================================= */
+const fallbackMaterials = {
+  skin: new THREE.MeshStandardMaterial({ color: 0xd8a67c, roughness: 0.85 }),
+  shirt: new THREE.MeshStandardMaterial({ color: 0x3b6ea5, roughness: 0.75 }),
+  pants: new THREE.MeshStandardMaterial({ color: 0x2b2f38, roughness: 0.8 }),
+  shoe: new THREE.MeshStandardMaterial({ color: 0x191b1f, roughness: 0.55 }),
+  gun: new THREE.MeshStandardMaterial({ color: 0x22252b, roughness: 0.35, metalness: 0.75 }),
+  eye: new THREE.MeshStandardMaterial({ color: 0x14161a, roughness: 0.25 }),
+  face: new THREE.MeshStandardMaterial({ color: 0xd8a67c, roughness: 0.9, side: THREE.DoubleSide })
+};
+
+function partSkin(geo, boneName, matKey, boneMap, bones, geometries, matKeys, offset=[0,0,0], rot=[0,0,0]) {
+  geo.rotateX(rot[0]); geo.rotateY(rot[1]); geo.rotateZ(rot[2]);
+  geo.translate(offset[0], offset[1], offset[2]);
+  const boneIndex = bones.indexOf(boneMap[boneName]);
+  const count = geo.attributes.position.count;
+  const idx = new Uint16Array(count * 4), wt = new Float32Array(count * 4);
+  for (let i = 0; i < count; i++) { idx[i*4] = boneIndex; wt[i*4] = 1; }
+  geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(idx, 4));
+  geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(wt, 4));
+  geo.applyMatrix4(boneMap[boneName].matrixWorld);
+  geometries.push(geo); matKeys.push(matKey);
+}
+
+function buildFallbackCharacter(photoDataUrl) {
+  clearScene();
+  const { boneMap, bones, rootBone } = buildSkeleton();
+  const geometries = [], matKeys = [];
+  const p = (geo, bone, mat, off, rot) => partSkin(geo, bone, mat, boneMap, bones, geometries, matKeys, off, rot);
+
+  p(new THREE.BoxGeometry(0.28,0.22,0.20), 'Hips', 'pants', [0,-0.05,0]);
+  p(new THREE.BoxGeometry(0.26,0.20,0.18), 'Spine', 'shirt', [0,0.05,0]);
+  p(new THREE.BoxGeometry(0.34,0.32,0.22), 'Chest', 'shirt', [0,0.06,0]);
+  p(new THREE.BoxGeometry(0.09,0.10,0.09), 'Neck', 'skin', [0,0.03,0]);
+  p(new THREE.BoxGeometry(0.24,0.26,0.22), 'Head', 'skin', [0,0.13,0]);
+  p(new THREE.PlaneGeometry(0.19,0.23), 'Head', 'face', [0,0.13,0.111]);
+  p(new THREE.SphereGeometry(0.02,8,8), 'EyeL', 'eye');
+  p(new THREE.SphereGeometry(0.02,8,8), 'EyeR', 'eye');
+  p(new THREE.BoxGeometry(0.12,0.06,0.09), 'Jaw', 'skin', [0,-0.02,0.02]);
+  p(new THREE.SphereGeometry(0.055,8,8), 'ShoulderL', 'shirt');
+  p(new THREE.SphereGeometry(0.055,8,8), 'ShoulderR', 'shirt');
+  p(new THREE.BoxGeometry(0.09,0.28,0.09), 'UpperArmL', 'shirt', [0,-0.14,0]);
+  p(new THREE.BoxGeometry(0.09,0.28,0.09), 'UpperArmR', 'shirt', [0,-0.14,0]);
+  p(new THREE.BoxGeometry(0.08,0.26,0.08), 'LowerArmL', 'skin', [0,-0.13,0]);
+  p(new THREE.BoxGeometry(0.08,0.26,0.08), 'LowerArmR', 'skin', [0,-0.13,0]);
+  p(new THREE.BoxGeometry(0.075,0.10,0.07), 'HandL', 'skin', [0,-0.05,0]);
+  p(new THREE.BoxGeometry(0.075,0.10,0.07), 'HandR', 'skin', [0,-0.05,0]);
+  p(new THREE.BoxGeometry(0.05,0.09,0.06), 'HandR', 'gun', [0,-0.09,0.01]);
+  p(new THREE.BoxGeometry(0.055,0.06,0.22), 'HandR', 'gun', [0,-0.045,0.15]);
+  p(new THREE.CylinderGeometry(0.017,0.017,0.16,8), 'HandR', 'gun', [0,-0.03,0.32], [Math.PI/2,0,0]);
+  p(new THREE.BoxGeometry(0.14,0.45,0.14), 'UpperLegL', 'pants', [0,-0.225,0]);
+  p(new THREE.BoxGeometry(0.14,0.45,0.14), 'UpperLegR', 'pants', [0,-0.225,0]);
+  p(new THREE.BoxGeometry(0.12,0.45,0.12), 'LowerLegL', 'pants', [0,-0.225,0]);
+  p(new THREE.BoxGeometry(0.12,0.45,0.12), 'LowerLegR', 'pants', [0,-0.225,0]);
+  p(new THREE.BoxGeometry(0.11,0.09,0.26), 'FootL', 'shoe', [0,-0.045,0.08]);
+  p(new THREE.BoxGeometry(0.11,0.09,0.26), 'FootR', 'shoe', [0,-0.045,0.08]);
+
+  const mergedGeo = BufferGeometryUtils.mergeGeometries(geometries, true);
+  const meshMaterials = matKeys.map(k => fallbackMaterials[k]);
+  const skinnedMesh = new THREE.SkinnedMesh(mergedGeo, meshMaterials);
+  skinnedMesh.add(rootBone);
+  skinnedMesh.bind(new THREE.Skeleton(bones));
+  skinnedMesh.name = 'CharacterMesh';
+
+  characterGroup = new THREE.Group();
+  characterGroup.name = 'Character';
+  characterGroup.add(skinnedMesh);
+  scene.add(characterGroup);
+
+  skeletonHelper = new THREE.SkeletonHelper(skinnedMesh);
+  skeletonHelper.visible = document.getElementById('showSkeleton').checked;
+  scene.add(skeletonHelper);
+
+  const clips = buildClips();
+  mixer = new THREE.AnimationMixer(characterGroup);
+  actions = {};
+  clips.forEach(c => { actions[c.name] = mixer.clipAction(c); });
+  buildClipButtons(clips.map(c => c.name));
+
+  const img = new Image();
+  img.onload = () => {
+    const c = document.createElement('canvas'); c.width = 32; c.height = 32;
+    const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0, 32, 32);
+    const data = ctx.getImageData(0, 0, 32, 32).data;
+    let r=0,g=0,b=0; for (let i=0;i<data.length;i+=4){r+=data[i];g+=data[i+1];b+=data[i+2];}
+    const n = data.length/4;
+    fallbackMaterials.shirt.color.setRGB(Math.round(r/n)/255, Math.round(g/n)/255, Math.round(b/n)/255);
+    const texture = new THREE.Texture(img);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.needsUpdate = true;
+    fallbackMaterials.face.map = texture;
+    fallbackMaterials.face.color.set(0xffffff);
+    fallbackMaterials.face.needsUpdate = true;
+  };
+  img.src = photoDataUrl;
+
+  document.getElementById('downloadBtn').disabled = false;
+  log('No depth data in a plain photo — built the procedural fallback body instead.', 'warn');
+  log('Ready.', 'ok');
+}
+
+/* ---------------------------------------------------------------------
+   FILE INPUT
+======================================================================= */
+const dropzone = document.getElementById('dropzone');
+const fileInput = document.getElementById('fileInput');
+dropzone.addEventListener('click', () => fileInput.click());
+
+fileInput.addEventListener('change', e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  dropzone.classList.add('has-file');
+  dropzone.textContent = file.name;
+  clearLog();
+
+  if (file.name.toLowerCase().endsWith('.glb')) {
+    const url = URL.createObjectURL(file);
+    log(`Loading ${file.name}…`);
+    new GLTFLoader().load(url, gltf => {
+      let mesh = null;
+      gltf.scene.traverse(o => { if (!mesh && o.isMesh) mesh = o; });
+      if (!mesh) { log('No mesh found in that GLB.', 'err'); return; }
+      rigLoadedMesh(mesh);
+    }, undefined, err => log(`Failed to load GLB: ${err.message}`, 'err'));
+  } else {
+    const reader = new FileReader();
+    reader.onload = ev => buildFallbackCharacter(ev.target.result);
+    reader.readAsDataURL(file);
+  }
+});
+
+document.getElementById('reskinBtn').addEventListener('click', () => {
+  if (!loadedGeometry) { log('Load a .glb first.', 'err'); return; }
+  clearLog();
+  let cfg;
+  try { cfg = JSON.parse(document.getElementById('bandConfig').value); }
+  catch { log('Band config is not valid JSON.', 'err'); return; }
+  autoSkin(loadedGeometry, boneMapGlobal, bonesGlobal, cfg);
+  loadedGeometry.attributes.skinIndex.needsUpdate = true;
+  loadedGeometry.attributes.skinWeight.needsUpdate = true;
+  log('Re-skinned.', 'ok');
+});
+
+document.getElementById('downloadBtn').addEventListener('click', () => {
+  const exporter = new GLTFExporter();
+  const wasVisible = skeletonHelper.visible;
+  skeletonHelper.visible = false;
+  const clips = Object.values(actions).map(a => a.getClip());
+  exporter.parse(characterGroup, result => {
+    skeletonHelper.visible = wasVisible;
+    const blob = new Blob([result], { type: 'model/gltf-binary' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob); a.download = 'character.glb';
+    document.body.appendChild(a); a.click(); a.remove();
+  }, err => { skeletonHelper.visible = wasVisible; log(`Export failed: ${err.message}`, 'err'); },
+  { binary: true, animations: clips, embedImages: true });
+});
+
+/* ---------------------------------------------------------------------
+   RENDER LOOP
+======================================================================= */
+const clock = new THREE.Clock();
+renderer.setAnimationLoop(() => {
+  const dt = clock.getDelta();
+  if (mixer) mixer.update(dt);
+  controls.update();
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>
